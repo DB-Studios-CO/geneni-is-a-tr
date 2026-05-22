@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Dash Mobile</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0a0a1a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        #game-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #111126, #070714);
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.2);
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 0;
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            padding: 0 30px;
+            pointer-events: none;
+        }
+        .score-box {
+            color: #00ffff;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 0 0 10px #00ffff;
+        }
+        #screen-msg {
+            position: absolute;
+            color: #ff007f;
+            font-size: 28px;
+            font-weight: bold;
+            text-align: center;
+            text-shadow: 0 0 15px #ff007f;
+            pointer-events: none;
+            animation: pulse 1.5s infinite alternate;
+        }
+        @keyframes pulse {
+            from { transform: scale(0.95); opacity: 0.8; }
+            to { transform: scale(1.05); opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    <div id="ui-overlay">
+        <div id="score" class="score-box">ATTEMPT: 1</div>
+        <div id="best" class="score-box">BEST: 0%</div>
+    </div>
+    <div id="screen-msg">TAP TO START</div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const msgEl = document.getElementById('screen-msg');
+
+    // Handle sizing and orientation
+    function resizeCanvas() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // Game variables
+    let gameState = 'START'; // START, PLAYING, GAMEOVER
+    let attempt = 1;
+    let maxProgress = 0;
+    let currentProgress = 0;
+    
+    // Physics constants base adjusted dynamically to screen height
+    const getScale = () => canvas.height / 600;
+    
+    const player = {
+        x: 0,
+        y: 0,
+        size: 40,
+        vy: 0,
+        gravity: 1.6,
+        jumpForce: -21,
+        isGrounded: false,
+        rotation: 0
+    };
+
+    let obstacles = [];
+    let gameSpeed = 8;
+    let floorY = 0;
+    let distanceTraveled = 0;
+    const levelLength = 5000; // Distance to win condition
+
+    function initGame() {
+        floorY = canvas.height * 0.75;
+        player.size = 40 * getScale();
+        player.x = canvas.width * 0.2;
+        player.y = floorY - player.size;
+        player.vy = 0;
+        player.isGrounded = true;
+        player.rotation = 0;
+        
+        obstacles = [];
+        distanceTraveled = 0;
+        gameSpeed = 8 * (canvas.width / 1000 || 1);
+        if(gameSpeed < 6) gameSpeed = 6; // Keep a challenging minimum floor
+        
+        // Generate a deterministic random level layout
+        let nextObstacleTime = 100;
+        for (let i = 0; i < 40; i++) {
+            nextObstacleTime += 200 + Math.random() * 300;
+            obstacles.push({
+                x: canvas.width + nextObstacleTime,
+                width: 35 * getScale(),
+                height: 45 * getScale(),
+                passed: false
+            });
+        }
+    }
+
+    // Trigger actions
+    function triggerJump() {
+        if (gameState === 'START' || gameState === 'GAMEOVER') {
+            if (gameState === 'GAMEOVER') {
+                attempt++;
+                scoreEl.innerText = `ATTEMPT: ${attempt}`;
+            }
+            gameState = 'PLAYING';
+            msgEl.style.display = 'none';
+            initGame();
+        } else if (gameState === 'PLAYING' && player.isGrounded) {
+            player.vy = player.jumpForce * getScale();
+            player.isGrounded = false;
+        }
+    }
+
+    // Input Handling for Desktop & Mobile
+    window.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        triggerJump();
+    }, { passive: false });
+
+    window.addEventListener('mousedown', (e) => {
+        if(e.button === 0) triggerJump();
+    });
+
+    window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' || e.code === 'ArrowUp') {
+            triggerJump();
+        }
+    });
+
+    // Main Engine Loop
+    function loop() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const scale = getScale();
+        floorY = canvas.height * 0.75;
+
+        // Draw Background Elements
+        ctx.strokeStyle = '#1e1e38';
+        ctx.lineWidth = 2;
+        for(let i = 0; i < canvas.width; i += 80) {
+            ctx.beginPath();
+            ctx.moveTo(i, 0);
+            ctx.lineTo(i, floorY);
+            ctx.stroke();
+        }
+
+        // Draw Ground Floor Line
+        ctx.strokeStyle = '#00ffff';
+        ctx.lineWidth = 4;
+        ctx.shadowBlur = 15;
+        ctx.shadowColor = '#00ffff';
+        ctx.beginPath();
+        ctx.moveTo(0, floorY);
+        ctx.lineTo(canvas.width, floorY);
+        ctx.stroke();
+        ctx.shadowBlur = 0; // Clear shadow bloom
+
+        // Fill lower floor block
+        ctx.fillStyle = '#050510';
+        ctx.fillRect(0, floorY, canvas.width, canvas.height - floorY);
+
+        if (gameState === 'PLAYING') {
+            distanceTraveled += gameSpeed;
+            
+            // Calculate progress metric
+            currentProgress = Math.min(Math.floor((distanceTraveled / levelLength) * 100), 100);
+            bestEl.innerText = `PROGRESS: ${currentProgress}%`;
+
+            // Physics application
+            player.vy += player.gravity * scale;
+            player.y += player.vy;
+
+            if (player.y >= floorY - player.size) {
+                player.y = floorY - player.size;
+                player.vy = 0;
+                player.isGrounded = true;
+                // Snap alignment to nearest 90 deg rotation when grounded
+                player.rotation = Math.round(player.rotation / (Math.PI / 2)) * (Math.PI / 2);
+            } else {
+                // Mid-air spins
+                player.rotation += 0.09;
+            }
+
+            // Draw Spike Obstacles & Evaluate Hitboxes
+            ctx.fillStyle = '#ff007f';
+            obstacles.forEach(obs => {
+                obs.x -= gameSpeed;
+
+                // Render stylized geometric triangle
+                ctx.beginPath();
+                ctx.moveTo(obs.x, floorY);
+                ctx.lineTo(obs.x + obs.width, floorY);
+                ctx.lineTo(obs.x + obs.width / 2, floorY - obs.height);
+                ctx.closePath();
+                ctx.fill();
+
+                // Simple AABB bounding overlapping check
+                let pLeft = player.x;
+                let pRight = player.x + player.size;
+                let pTop = player.y;
+                let pBottom = player.y + player.size;
+
+                if (pRight - 6 > obs.x && 
+                    pLeft + 6 < obs.x + obs.width && 
+                    pBottom - 4 > floorY - obs.height) {
+                    // Collision matches! Trigger state failure reset
+                    gameState = 'GAMEOVER';
+                    if(currentProgress > maxProgress) maxProgress = currentProgress;
+                    msgEl.innerText = 'CRASHED! TAP TO TRY AGAIN';
+                    msgEl.style.display = 'block';
+                    bestEl.innerText = `BEST: ${maxProgress}%`;
+                }
+            });
+
+            // Handle successful level pass completion
+            if (currentProgress >= 100) {
+                gameState = 'GAMEOVER';
+                msgEl.innerText = 'LEVEL COMPLETE! TAP TO RESET';
+                msgEl.style.display = 'block';
+                maxProgress = 100;
+            }
+        }
+
+        // Render Animated Player Cube
+        ctx.save();
+        ctx.translate(player.x + player.size / 2, player.y + player.size / 2);
+        ctx.rotate(player.rotation);
+        
+        ctx.fillStyle = '#00ffff';
+        ctx.fillRect(-player.size / 2, -player.size / 2, player.size, player.size);
+        
+        // Inner design face accents
+        ctx.strokeStyle = '#0a0a1a';
+        ctx.lineWidth = 3 * scale;
+        ctx.strokeRect(-player.size / 3, -player.size / 3, player.size * 2/3, player.size * 2/3);
+        ctx.fillStyle = '#0a0a1a';
+        ctx.fillRect(-player.size / 6, -player.size / 6, player.size / 3, player.size / 3);
+        ctx.restore();
+
+        requestAnimationFrame(loop);
+    }
+
+    // Run engine setup initialization
+    initGame();
+    loop();
+</script>
+
+</body>
+</html>
